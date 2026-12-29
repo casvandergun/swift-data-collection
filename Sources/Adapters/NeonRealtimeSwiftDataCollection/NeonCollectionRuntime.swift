@@ -136,35 +136,25 @@ actor NeonCollectionRuntime<Model: SwiftDataCollectionModel, ID: Hashable & Send
         let modelName = modelName
         let ownedRows = ownedRows
         try await context.applyAndConfirm(candidate.contains) { modelContext in
-            let materializer = CollectionMaterializer(
+            guard replacing || !incoming.isEmpty else { return }
+            let owned = replacing ? try modelContext.fetch(ownedRows()) : []
+            let materializer = try CollectionMaterializer(
                 context: modelContext,
                 collectionID: context.collectionID,
                 modelName: modelName,
                 identifier: context.identifier,
                 rowDecoder: context.rowDecoder
-            )
+            ).batched(models: owned)
             var changes = incoming
             if replacing {
-                let keys = try Set(modelContext.fetch(ownedRows()).map(context.identifier.key(for:)))
+                let keys = try Set(owned.map(context.identifier.key(for:)))
                     .union(materializer.baselineKeys())
                 for key in keys where changes[key] == nil {
                     changes[key] = .absence
                 }
             }
             for (key, evidence) in changes {
-                if case .replacement(let row) = evidence,
-                   try CollectionStagedReconciler.applyUpsert(
-                       key: key,
-                       row: row,
-                       mode: .replacement,
-                       identifier: context.identifier,
-                       rowDecoder: context.rowDecoder,
-                       in: modelContext
-                   ) == .resolved {
-                    continue
-                }
-                try materializer.apply(evidence, for: key)
-                try materializer.materialize(key: key)
+                try materializer.reconcile(evidence, for: key)
             }
         }
         observation = candidate

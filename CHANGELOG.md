@@ -7,6 +7,8 @@ All notable package changes are tracked here by release.
 - **Requires a Neon endpoint that serves Realtime protocol v4.** The Neon adapter now uses `NeonRealtimeSwift` 0.3.x, which offers only `neon.realtime.v4`. No source or schema changes.
 - Partial refreshes: when Neon refreshes part of a result, saved rows stay visible until the refresh completes. The refreshed rows and the confirmation of the writes they cover share one save.
 - Fixed a false `duplicateModelKey` error when one change batch moved a model key from one result row to another.
+- Neon snapshots and change batches read the outbox once per save instead of once per row, and leave rows that already match the server untouched. The Electric and Fetch adapters skip matching rows too. A `willSave` hook no longer sees rows that a server update leaves unchanged.
+- Added a macOS build and test workflow.
 
 ## v0.5.2 - 2026-12-29
 
