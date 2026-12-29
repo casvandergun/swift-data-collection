@@ -135,7 +135,8 @@ struct NeonCollectionTests {
                             sleepBeforeRetry: { duration in
                                 delays.withLock { $0.append(duration) }
                                 try Task.checkCancellation()
-                            }
+                            },
+                            random: { 0 }
                         ),
                         ownedRows: neonTestScope,
                         decodeRow: decodeNeonTestRow
@@ -169,7 +170,7 @@ struct NeonCollectionTests {
         var reconnect = reconnected.stream.makeAsyncIterator()
         let query = try #require(await reconnect.next())
         #expect(query.capability == "cap-3")
-        #expect(delays.withLock { $0 } == [.milliseconds(4_500), .seconds(2)])
+        #expect(delays.withLock { $0 } == [.milliseconds(4_500), .milliseconds(500)])
         #expect(await transaction.status == .awaiting)
         #expect(try titles(in: container)["1"] == "Optimistic")
         replacement.continuation.yield(.snapshot(NeonSnapshot(
