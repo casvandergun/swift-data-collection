@@ -247,6 +247,18 @@ package protocol CollectionAdapterRuntime: Actor {
     func start() async
     func stop() async
     func refresh() async
+    /// Skips a pending reconnect wait. The network returned or the app came
+    /// back to the foreground.
+    func retryNow() async
+    /// Whether this adapter reports every connection change through
+    /// `reportSyncState`. The collection's status then follows the adapter
+    /// alone, and outbound writes leave it unchanged.
+    nonisolated var reportsSyncState: Bool { get }
+}
+
+package extension CollectionAdapterRuntime {
+    func retryNow() async {}
+    nonisolated var reportsSyncState: Bool { false }
 }
 
 /// A cumulative view of the committed transaction tokens covered by this
@@ -278,6 +290,7 @@ package struct CollectionAdapterContext<
     package let reportApplied: @Sendable (Set<String>, Date?, String?) async -> Void
     package let reportRefreshCompleted: @Sendable (Date?) async -> Void
     package let reportError: @Sendable (Error) async -> Void
+    package var reportSyncState: @Sendable (CollectionLifecycleState) async -> Void = { _ in }
 }
 
 public struct CollectionAdapter<

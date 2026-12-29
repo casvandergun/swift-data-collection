@@ -190,6 +190,84 @@ struct NeonCollectionTests {
         await store.close()
     }
 
+    /// A failed save must neither end sync nor confirm the write it carried.
+    @Test
+    func failedSaveRestartsFromAFreshSnapshotAndStatusFollowsTheConnection() async throws {
+        let container = try makeNeonTestContainer()
+        let streams = (0..<3).map { _ in AsyncThrowingStream<NeonRealtimeEvent, Error>.makeStream() }
+        defer { streams.forEach { $0.continuation.finish() } }
+        let opens = OSAllocatedUnfairLock(initialState: 0)
+        let rejectsSaves = OSAllocatedUnfairLock(initialState: false)
+        let retry = AsyncStream<Void>.makeStream()
+        let store = SwiftDataCollectionStore(
+            modelContainer: container,
+            willSave: { context in
+                let isServerRow = context.changedModelsArray.contains {
+                    ($0 as? NeonTestTodo)?.title == "From server"
+                }
+                if isServerRow, rejectsSaves.withLock({ $0 }) { throw TestFixtureError.restoreRejected }
+            },
+            connectivityMonitor: OnlineNeonTestMonitor()
+        )
+        let collection = try await store.collection(
+            NeonTestTodo.self,
+            options: CollectionOptions(
+                debugName: "Neon recovery",
+                identifier: neonTestIdentifier,
+                adapter: CollectionAdapter(sourceID: "neon:recovery") { context in
+                    NeonCollectionRuntime(
+                        context: context,
+                        modelName: String(reflecting: NeonTestTodo.self),
+                        subscription: RawLiveQuerySubscription(
+                            loadQuery: { SealedLiveQuery(capability: "fixture", queryFingerprint: "query", expiresAt: 1) },
+                            subscribe: { _ in streams[opens.withLock { $0 += 1; return min($0, 3) - 1 }].stream }
+                        ),
+                        ownedRows: neonTestScope,
+                        decodeRow: decodeNeonTestRow,
+                        sleepBeforeRetry: { _ in for await _ in retry.stream { break } }
+                    )
+                },
+                onUpdate: { _ in .awaitTokens(["25"]) } as CollectionAdapterMutationHandler<NeonTestTodo, String>
+            )
+        )
+        #expect(await collection.status == .idle)
+        await collection.start()
+        streams[0].continuation.yield(.snapshot(oneRowSnapshot("a", title: "Before", xmax: 20)))
+        try await eventually { try titles(in: container)["1"] == "Before" }
+        let transaction = try await collection.update("1") { $0.title = "Optimistic" }
+        await collection.flush()
+        #expect(await collection.status == .ready)
+
+        rejectsSaves.withLock { $0 = true }
+        streams[0].continuation.yield(.changes(NeonChangeBatch(
+            changes: [.upsert(rawRow("a", id: "1", title: "From server"))], transactionIDs: ["25"], lsn: "1/1"
+        )))
+        while await collection.status == .ready { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await transaction.status == .awaiting)
+        #expect(try titles(in: container)["1"] == "Optimistic")
+
+        rejectsSaves.withLock { $0 = false }
+        retry.continuation.yield(())
+        streams[1].continuation.yield(.snapshot(oneRowSnapshot("b", title: "From server", xmax: 30)))
+        try await transaction.wait()
+        #expect(try titles(in: container)["1"] == "From server")
+        #expect(await collection.status == .ready)
+
+        streams[1].continuation.finish(throwing: URLError(.networkConnectionLost))
+        while await collection.status == .ready { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await collection.status == .syncing)
+        await store.close()
+    }
+
+    private func oneRowSnapshot(_ rowID: String, title: String, xmax: UInt64) -> NeonSnapshot {
+        NeonSnapshot(
+            columns: testColumns,
+            rows: [rawRow(rowID, id: "1", title: title)],
+            visibility: NeonTransactionVisibility(xmin: 10, xmax: xmax, inProgress: []),
+            bufferedBatches: []
+        )
+    }
+
     @available(macOS 26, iOS 26, *)
     @Test
     func stopSupersedesRefreshWhileReaderIsApplyingASnapshot() async throws {

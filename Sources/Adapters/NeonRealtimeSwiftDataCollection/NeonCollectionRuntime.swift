@@ -10,6 +10,8 @@ actor NeonCollectionRuntime<Model: SwiftDataCollectionModel, ID: Hashable & Send
     private let ownedRows: @Sendable () -> FetchDescriptor<Model>
     private let decodeRow: @Sendable (NeonRow, [NeonColumn]) throws -> CollectionRow
 
+    private let sleepBeforeRetry: @Sendable (Duration) async throws -> Void
+
     private var reader: Task<Void, Never>?
     private var pendingRefreshID: UUID?
     private var observation = NeonCollectionObservation()
@@ -19,13 +21,15 @@ actor NeonCollectionRuntime<Model: SwiftDataCollectionModel, ID: Hashable & Send
         modelName: String,
         subscription: RawLiveQuerySubscription,
         ownedRows: @escaping @Sendable () -> FetchDescriptor<Model>,
-        decodeRow: @escaping @Sendable (NeonRow, [NeonColumn]) throws -> CollectionRow
+        decodeRow: @escaping @Sendable (NeonRow, [NeonColumn]) throws -> CollectionRow,
+        sleepBeforeRetry: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.context = context
         self.modelName = modelName
         self.subscription = subscription
         self.ownedRows = ownedRows
         self.decodeRow = decodeRow
+        self.sleepBeforeRetry = sleepBeforeRetry
     }
 
     func start() {
@@ -49,6 +53,12 @@ actor NeonCollectionRuntime<Model: SwiftDataCollectionModel, ID: Hashable & Send
         start()
     }
 
+    func retryNow() async {
+        await subscription.retryNow()
+    }
+
+    nonisolated var reportsSyncState: Bool { true }
+
     private func stopReader() async {
         guard let reader else { return }
         reader.cancel()
@@ -59,26 +69,52 @@ actor NeonCollectionRuntime<Model: SwiftDataCollectionModel, ID: Hashable & Send
 
     private func read() async {
         defer { reader = nil }
-        var result: NeonCollectionResult?
-        do {
-            try Task.checkCancellation()
-            for try await update in await subscription.updates() {
-                try Task.checkCancellation()
-                switch update {
-                case .event(let event):
-                    result = try await apply(event, to: result)
-                case .stateChanged(.reconnecting):
-                    result = nil
-                case .stateChanged:
-                    break
+        var failedSaves = 0
+        while !Task.isCancelled {
+            await context.reportSyncState(.syncing)
+            var result: NeonCollectionResult?
+            var liveSince: ContinuousClock.Instant?
+            do {
+                for try await update in await subscription.updates() {
+                    try Task.checkCancellation()
+                    switch update {
+                    case .event(let event):
+                        result = try await apply(event, to: result)
+                        if case .snapshot = event { liveSince = .now }
+                    case .stateChanged(.reconnecting), .stateChanged(.connecting):
+                        // Saved rows stay visible, but they may be out of date.
+                        result = nil
+                        liveSince = nil
+                        await context.reportSyncState(.syncing)
+                    case .stateChanged:
+                        break
+                    }
                 }
+                break
+            } catch let failure as SaveFailure where !Task.isCancelled {
+                // The change was not saved, so only a fresh snapshot can
+                // continue from the rows that are.
+                await subscription.stop()
+                await context.reportError(failure.underlying)
+                if let liveSince, liveSince.duration(to: .now) >= .seconds(30) { failedSaves = 0 }
+                let longest = min(Duration.seconds(60), .seconds(1 << min(failedSaves, 6)))
+                failedSaves += 1
+                do {
+                    try await sleepBeforeRetry(longest * .random(in: 0.5..<1))
+                } catch { break }
+            } catch NeonRealtimeSubscriptionError.queryFingerprintChanged where !Task.isCancelled {
+                await context.reportError(NeonCollectionError.queryFingerprintChanged)
+                break
+            } catch {
+                if !Task.isCancelled { await context.reportError(error) }
+                break
             }
-        } catch NeonRealtimeSubscriptionError.queryFingerprintChanged where !Task.isCancelled {
-            await context.reportError(NeonCollectionError.queryFingerprintChanged)
-        } catch where !Task.isCancelled {
-            await context.reportError(error)
-        } catch {}
+        }
         await subscription.stop()
+    }
+
+    private struct SaveFailure: Error {
+        let underlying: any Error
     }
 
     private func apply(
@@ -135,7 +171,7 @@ actor NeonCollectionRuntime<Model: SwiftDataCollectionModel, ID: Hashable & Send
         let context = context
         let modelName = modelName
         let ownedRows = ownedRows
-        try await context.applyAndConfirm(candidate.contains) { modelContext in
+        do { try await context.applyAndConfirm(candidate.contains) { modelContext in
             guard replacing || !incoming.isEmpty else { return }
             let owned = replacing ? try modelContext.fetch(ownedRows()) : []
             let materializer = try CollectionMaterializer(
@@ -156,7 +192,7 @@ actor NeonCollectionRuntime<Model: SwiftDataCollectionModel, ID: Hashable & Send
             for (key, evidence) in changes {
                 try materializer.reconcile(evidence, for: key)
             }
-        }
+        } } catch { throw SaveFailure(underlying: error) }
         observation = candidate
     }
 }
