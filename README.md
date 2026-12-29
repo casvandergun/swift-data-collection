@@ -38,7 +38,7 @@ See [ROADMAP.md](ROADMAP.md) for planned parity and runtime work.
   - one sealed Neon query backed by `neonCollectionOptions(...)`
   - atomic snapshot and change application with committed transaction confirmation
 
-The Electric adapter accepts [ElectricSwift](https://github.com/casvandergun/electric-swift) from `0.1.3` up to but excluding `0.2.0`. The Neon adapter accepts [NeonRealtimeSwift](https://github.com/casvandergun/neon-realtime-swift) from `0.2.2` up to but excluding `0.3.0`. Update your app’s resolved dependencies to pick up compatible patches.
+The Electric adapter accepts [ElectricSwift](https://github.com/casvandergun/electric-swift) from `0.1.3` up to but excluding `0.2.0`. The Neon adapter accepts [NeonRealtimeSwift](https://github.com/casvandergun/neon-realtime-swift) from `0.3.0` up to but excluding `0.4.0`. Update your app’s resolved dependencies to pick up compatible patches.
 
 ## Architecture
 
@@ -121,7 +121,7 @@ The fetch adapter treats each successful fetch as the complete authoritative sna
 
 ## Neon Realtime Collection
 
-Add [SwiftDataCollection](https://github.com/casvandergun/swift-data-collection) at version `0.5.2` or later and link its `NeonRealtimeSwiftDataCollection` product. For targets that import [NeonRealtimeSwift](https://github.com/casvandergun/neon-realtime-swift) directly, add its product with the same requirement, `.upToNextMinor(from: "0.2.2")`.
+Add [SwiftDataCollection](https://github.com/casvandergun/swift-data-collection) at version `0.6.0` or later and link its `NeonRealtimeSwiftDataCollection` product. For targets that import [NeonRealtimeSwift](https://github.com/casvandergun/neon-realtime-swift) directly, add its product with the same requirement, `.upToNextMinor(from: "0.3.0")`.
 
 The collection package requires Swift tools 6.3 and supports iOS 17 and macOS 14 or later.
 
@@ -158,6 +158,8 @@ await todos.start()
 The client calls `loadQuery` before a capability expires, even while the collection is healthy. Have your authenticated endpoint return a fresh seal for the same SQL and parameters. A successful renewal keeps the same subscription and SwiftData rows. Validate HTTP status before decoding and throw `NeonRealtimeSubscriptionError.sealHTTPStatus(response.statusCode)` for unsuccessful responses. The client retries 408, 429, and 5xx and honors Neon retry delays. After a disconnect or expired capability, saved rows stay visible until the replacement snapshot is saved.
 
 Keep the sealed query and local ownership scope aligned. Replacement snapshots remove missing owned rows and preserve staged drafts. A reset keeps the saved result visible until the replacement is ready. SwiftData queries provide local sort order.
+
+Version 0.6.0 requires an endpoint that serves Neon Realtime protocol v4, with no fallback to earlier versions. See [Upgrading to 0.3](https://github.com/casvandergun/neon-realtime-swift#upgrading-to-03) for a way to check yours. When Neon refreshes part of the result, the last saved rows stay visible until the refresh is complete. The refreshed rows are then saved together, and the writes they cover are confirmed in the same save.
 
 ## Electric-Backed Collection
 
