@@ -443,7 +443,7 @@ package struct CollectionMaterializer<
     private func fetchModel(for key: String) throws -> Model? {
         if let batch {
             if let known = batch.models[key] { return known }
-            var descriptor = identifier.fetchDescriptor(forSerializedKey: key)
+            var descriptor = try identifier.fetchDescriptor(forSerializedKey: key)
             // The batch already tracks its own unsaved models.
             descriptor.includePendingChanges = false
             let model = try context.fetch(descriptor).first
