@@ -15,6 +15,7 @@ package struct CollectionMaterializer<
     package let modelName: String
     package let identifier: CollectionModelIdentifier<Model, ID>
     package let rowDecoder: CollectionRowDecoder
+    private var batch: Batch?
 
     package init(
         context: ModelContext,
@@ -28,6 +29,80 @@ package struct CollectionMaterializer<
         self.modelName = modelName
         self.identifier = identifier
         self.rowDecoder = rowDecoder
+    }
+
+    /// Returns a materializer that reads outbox and baseline state once and
+    /// reuses it for every key.
+    ///
+    /// Call this on a context without unsaved changes, and make every later row
+    /// and baseline change in that context through the returned value. Pass the
+    /// models already fetched for this save to avoid fetching them again.
+    package func batched(models: [Model] = []) throws -> Self {
+        let resolved = PendingMutationStatus.resolved.rawValue
+        let discarded = PendingMutationStatus.discarded.rawValue
+        let modelName = modelName
+        let mutations = try context.fetch(FetchDescriptor<PendingCollectionMutation>(
+            predicate: #Predicate {
+                $0.modelName == modelName && $0.statusRawValue != resolved && $0.statusRawValue != discarded
+            }
+        ))
+        var overlays: [String: [OrderedOverlay]] = [:]
+        if !mutations.isEmpty {
+            let transactionIDs = Set(mutations.map(\.transactionID))
+            let transactions = try context.fetch(FetchDescriptor<PendingCollectionTransaction>(
+                predicate: #Predicate { transactionIDs.contains($0.id) }
+            )).filter { $0.collectionID == collectionID && $0.modelName == modelName }
+            let transactionsByID = Dictionary(uniqueKeysWithValues: transactions.map { ($0.id, $0) })
+            for mutation in mutations {
+                guard let transaction = transactionsByID[mutation.transactionID] else { continue }
+                overlays[mutation.targetKey, default: []].append(
+                    OrderedOverlay(mutation: mutation, transaction: transaction)
+                )
+            }
+        }
+
+        var copy = self
+        copy.batch = Batch(
+            bases: Dictionary(uniqueKeysWithValues: try context.fetch(
+                FetchDescriptor<CollectionAuthoritativeBase>()
+            ).map { ($0.id, $0) }),
+            overlays: overlays.mapValues { $0.sorted(by: OrderedOverlay.precedes) },
+            models: Dictionary(models.map { (identifier.key(for: $0), $0) }, uniquingKeysWith: { first, _ in first })
+        )
+        return copy
+    }
+
+    /// Installs a complete authoritative row, or its absence, and rebuilds the
+    /// visible row. A server row resolves a staged draft with the same key.
+    package func reconcile(_ evidence: CollectionAuthoritativeEvidence, for key: String) throws {
+        if case .replacement(let row) = evidence,
+           try CollectionStagedReconciler.applyUpsert(
+               row: row,
+               mode: .replacement,
+               rowDecoder: rowDecoder,
+               to: fetchModel(for: key)
+           ) == .resolved {
+            return
+        }
+        // Most rows have no local intent, so they need no retained baseline.
+        if try fetchBase(for: key) == nil, try orderedOverlays(for: key).isEmpty {
+            switch evidence {
+            case .replacement(let row):
+                try replaceVisibleModel(for: key, with: row, overlays: [])
+                return
+            case .absence:
+                if let existing = try fetchModel(for: key), existing.collectionSyncState == .stagedCreate {
+                    existing.collectionPendingMutationCount = 0
+                } else {
+                    try replaceVisibleModel(for: key, with: nil, overlays: [])
+                }
+                return
+            case .patch:
+                break
+            }
+        }
+        try apply(evidence, for: key)
+        try materialize(key: key)
     }
 
     /// Captures the baseline before the first optimistic mutation for a key.
@@ -141,7 +216,7 @@ package struct CollectionMaterializer<
     package func invalidateBaseline(for key: String) throws {
         guard let base = try fetchBase(for: key) else { return }
         if try orderedOverlays(for: key).isEmpty {
-            context.delete(base)
+            deleteBase(base)
         } else {
             try base.setEvidence(.unknown)
         }
@@ -150,7 +225,7 @@ package struct CollectionMaterializer<
     package func invalidateAllBaselines() throws {
         for base in try fetchBases() {
             if try orderedOverlays(for: base.targetKey).isEmpty {
-                context.delete(base)
+                deleteBase(base)
             } else {
                 try base.setEvidence(.unknown)
             }
@@ -180,7 +255,7 @@ package struct CollectionMaterializer<
            let existing = try fetchModel(for: key),
            existing.collectionSyncState == .stagedCreate {
             existing.collectionPendingMutationCount = 0
-            context.delete(base)
+            deleteBase(base)
             return
         }
 
@@ -189,7 +264,7 @@ package struct CollectionMaterializer<
                 // With no remaining local intent an unknown base has no valid
                 // lifetime. Preserve the visible row for the adapter's reset
                 // policy to handle, and remove only the hidden metadata.
-                context.delete(base)
+                deleteBase(base)
                 return
             }
             // Legacy unknown state remains inspectable. Never reinterpret the
@@ -226,7 +301,7 @@ package struct CollectionMaterializer<
 
         if overlays.isEmpty {
             try replaceVisibleModel(for: key, with: logicalRow, overlays: [])
-            context.delete(base)
+            deleteBase(base)
             return
         }
 
@@ -325,7 +400,13 @@ package struct CollectionMaterializer<
             evidence: evidence
         )
         context.insert(base)
+        batch?.bases[base.id] = base
         return base
+    }
+
+    private func deleteBase(_ base: CollectionAuthoritativeBase) {
+        batch?.bases.removeValue(forKey: base.id)
+        context.delete(base)
     }
 
     private func fetchBase(for key: String) throws -> CollectionAuthoritativeBase? {
@@ -334,10 +415,12 @@ package struct CollectionMaterializer<
             modelName: modelName,
             targetKey: key
         )
-        guard let base = try context.fetch(FetchDescriptor<CollectionAuthoritativeBase>())
-            .first(where: { $0.id == identity }) else {
-            return nil
+        let stored = if let batch {
+            batch.bases[identity]
+        } else {
+            try context.fetch(FetchDescriptor<CollectionAuthoritativeBase>()).first { $0.id == identity }
         }
+        guard let base = stored else { return nil }
         guard base.collectionID == collectionID,
               base.modelName == modelName,
               base.targetKey == key else {
@@ -347,16 +430,35 @@ package struct CollectionMaterializer<
     }
 
     private func fetchBases() throws -> [CollectionAuthoritativeBase] {
-        try context.fetch(FetchDescriptor<CollectionAuthoritativeBase>()).filter {
+        let bases = if let batch {
+            Array(batch.bases.values)
+        } else {
+            try context.fetch(FetchDescriptor<CollectionAuthoritativeBase>())
+        }
+        return bases.filter {
             $0.collectionID == collectionID && $0.modelName == modelName
         }
     }
 
     private func fetchModel(for key: String) throws -> Model? {
-        try context.fetch(identifier.fetchDescriptor(forSerializedKey: key)).first
+        if let batch {
+            if let known = batch.models[key] { return known }
+            var descriptor = identifier.fetchDescriptor(forSerializedKey: key)
+            // The batch already tracks its own unsaved models.
+            descriptor.includePendingChanges = false
+            let model = try context.fetch(descriptor).first
+            batch.models.updateValue(model, forKey: key)
+            return model
+        }
+        return try context.fetch(identifier.fetchDescriptor(forSerializedKey: key)).first
     }
 
     private func orderedOverlays(for key: String) throws -> [OrderedOverlay] {
+        if let batch {
+            return (batch.overlays[key] ?? []).filter {
+                $0.mutation.status.participatesInReconciliationOverlay
+            }
+        }
         let transactions = try context.fetch(FetchDescriptor<PendingCollectionTransaction>())
             .filter { $0.collectionID == collectionID && $0.modelName == modelName }
         let transactionsByID = Dictionary(uniqueKeysWithValues: transactions.map { ($0.id, $0) })
@@ -381,6 +483,7 @@ package struct CollectionMaterializer<
         guard let row else {
             if let existing {
                 context.delete(existing)
+                batch?.models.updateValue(nil, forKey: key)
             }
             return
         }
@@ -394,6 +497,12 @@ package struct CollectionMaterializer<
             guard try identifier.get(candidate) == identifier.deserialize(key) else {
                 throw CollectionMaterializationError.invalidPersistedRow(key: key)
             }
+            if overlays.isEmpty,
+               existing.collectionSyncState == .synced,
+               existing.collectionPendingMutationCount == 0,
+               try represents(row, candidate: candidate, existing: existing) {
+                return
+            }
             try existing.apply(collectionRow: row, decoder: rowDecoder)
             model = existing
         } else {
@@ -402,8 +511,17 @@ package struct CollectionMaterializer<
                 throw CollectionMaterializationError.invalidPersistedRow(key: key)
             }
             context.insert(model)
+            batch?.models.updateValue(model, forKey: key)
         }
         applyState(to: model, overlays: overlays)
+    }
+
+    /// Whether the saved model already holds this server row. A field that the
+    /// model does not report in `collectionRow()` counts as changed.
+    private func represents(_ row: CollectionRow, candidate: Model, existing: Model) throws -> Bool {
+        let saved = try existing.collectionRow()
+        guard row.keys.allSatisfy({ saved[$0] != nil }) else { return false }
+        return try candidate.collectionRow() == saved
     }
 
     private func refreshStateOnly(key: String, overlays: [OrderedOverlay]) throws {
@@ -435,6 +553,23 @@ package struct CollectionMaterializer<
 }
 
 private extension CollectionMaterializer {
+    final class Batch {
+        var bases: [String: CollectionAuthoritativeBase]
+        let overlays: [String: [OrderedOverlay]]
+        /// A nil value records a key known to have no model.
+        var models: [String: Model?]
+
+        init(
+            bases: [String: CollectionAuthoritativeBase],
+            overlays: [String: [OrderedOverlay]],
+            models: [String: Model]
+        ) {
+            self.bases = bases
+            self.overlays = overlays
+            self.models = models.mapValues(Optional.some)
+        }
+    }
+
     struct OrderedOverlay {
         let mutation: PendingCollectionMutation
         let transaction: PendingCollectionTransaction

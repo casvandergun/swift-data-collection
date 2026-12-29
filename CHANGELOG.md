@@ -2,6 +2,12 @@
 
 All notable package changes are tracked here by release.
 
+## Unreleased
+
+- Neon snapshots and change batches read the outbox once per save instead of once per row, and leave rows that already match the server untouched. A `willSave` hook no longer sees unchanged rows after a reconnect.
+- Skip unchanged rows in the Electric and Fetch adapters too.
+- Added a macOS build and test workflow.
+
 ## v0.5.2 - 2026-12-29
 
 - Allow compatible SDK patches starting at ElectricSwift 0.1.3 and NeonRealtimeSwift 0.2.2. SwiftPM excludes ElectricSwift 0.2.0 and NeonRealtimeSwift 0.3.0 and later.
