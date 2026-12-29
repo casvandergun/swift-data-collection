@@ -33,7 +33,6 @@ The Electric adapter contains the old read-side SwiftData sync pieces, so there 
 
 ## Release Checklist
 
-- For v0.6.0, tag NeonRealtimeSwift 0.3.0 and restore the versioned requirement in `Package.swift`, which follows its `main` branch until then.
 - Review new public API names and access levels.
 - Run the full Swift test suite with the Xcode toolchain.
 - Update README examples if any public API names change.
