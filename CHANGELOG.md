@@ -4,8 +4,7 @@ All notable package changes are tracked here by release.
 
 ## Unreleased
 
-- Neon snapshots and change batches read the outbox once per save instead of once per row, and leave rows that already match the server untouched. A `willSave` hook no longer sees unchanged rows after a reconnect.
-- Skip unchanged rows in the Electric and Fetch adapters too.
+- Neon snapshots and change batches read the outbox once per save instead of once per row, and leave rows that already match the server untouched. The Electric and Fetch adapters skip matching rows too. A `willSave` hook no longer sees rows that a server update leaves unchanged.
 - Added a macOS build and test workflow.
 
 ## v0.5.2 - 2026-12-29

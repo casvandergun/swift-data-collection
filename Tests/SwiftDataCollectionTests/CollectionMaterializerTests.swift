@@ -454,41 +454,6 @@ struct CollectionMaterializerTests {
         #expect(second.collectionSyncState == .stagedCreate)
     }
 
-    @Test("TEMPORARY snapshot timing")
-    func timing() throws {
-        let clock = ContinuousClock()
-        for batched in [false, true] {
-            let container = try makeTestContainer()
-            let seed = ModelContext(container)
-            for index in 0..<1000 { seed.insert(TestTodo(id: "\(index)", projectID: "p", title: "Saved")) }
-            for index in 0..<500 {
-                try insertOverlay(
-                    context: seed, sequence: index, operation: .update,
-                    payload: testTodoCollectionRow(id: "1", projectID: "p", title: "Old"),
-                    changedFields: ["title"], status: .resolved
-                )
-            }
-            try seed.save()
-            let elapsed = try clock.measure {
-                let context = ModelContext(container)
-                let plain = makeMaterializer(context)
-                let batch = batched ? try plain.batched(models: context.fetch(FetchDescriptor<TestTodo>())) : plain
-                for index in 0..<1000 {
-                    let key = "\(index)"
-                    let row = testTodoCollectionRow(id: key, projectID: "p", title: "Saved")
-                    if batched {
-                        try batch.reconcile(.replacement(row), for: key)
-                    } else {
-                        try batch.apply(.replacement(row), for: key)
-                        try batch.materialize(key: key)
-                    }
-                }
-                try context.save()
-            }
-            print("TIMING batched=\(batched) \(elapsed)")
-        }
-    }
-
     private func makeMaterializer(_ context: ModelContext) -> CollectionMaterializer<TestTodo, String> {
         CollectionMaterializer(
             context: context,
