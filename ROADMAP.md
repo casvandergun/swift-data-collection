@@ -11,11 +11,13 @@ The package provides the collection core and backend adapters:
 3. `FetchSwiftDataCollection`
    Snapshot materialization and write confirmation through a refresh.
 4. `NeonRealtimeSwiftDataCollection`
-   Sealed-query synchronization and durable write confirmation using `RawLiveQuerySubscription` from the standalone `NeonRealtimeSwift` 0.2.x starting at 0.2.2.
+   Sealed-query synchronization and durable write confirmation using `RawLiveQuerySubscription` from the standalone `NeonRealtimeSwift` 0.3.x, which speaks Neon Realtime protocol v4.
 
 ## Current Status
 
 Latest released version: `v0.5.2`.
+
+v0.6.0, in progress, moves the Neon adapter to protocol v4 and saves partial refreshes atomically.
 
 Both SDKs can receive compatible patch updates without a collection release. Minor SDK upgrades require an explicit compatibility review.
 
@@ -38,6 +40,16 @@ The Electric adapter contains the old read-side SwiftData sync pieces, so there 
 - Tag and publish the release.
 
 ## Next
+
+### Neon Realtime
+
+Each step pairs a `NeonRealtimeSwift` minor release with a collection minor release.
+
+- **v0.7.0, with NeonRealtimeSwift 0.4.x:** on-demand subscriptions and subset reads, first in the client. Collections need durable coverage metadata before they can use them: with partial coverage, a missing row can be deleted, outside the query, or not downloaded yet.
+- **v0.8.0, with NeonRealtimeSwift 0.5.x:** live pagination on top of on-demand sync. The collection controls which rows are synced, and SwiftData queries control how the UI reads them.
+- **Later:** evaluate connection multiplexing and shared subscriptions.
+
+Out of scope: the JavaScript SDK's materialized row cache, a second reactive query layer, and client-side SQL evaluation.
 
 ### Planned Decisions
 

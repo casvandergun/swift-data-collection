@@ -5,6 +5,7 @@ package protocol CollectionRuntime: Actor {
     func flush() async
     func close() async
     func setConnectivityState(_ state: CollectionConnectivityState) async
+    func retryConnection() async
     func reportAdapterApplied(
         sourceID: String,
         observedTokens: Set<String>,
@@ -43,6 +44,8 @@ actor CollectionCoordinator<
 
     private var bootstrapCompleted = false
     private var lifecycleState: CollectionLifecycleState = .idle
+    /// The adapter's own state, or nil for an adapter that does not report it.
+    private var syncState: CollectionLifecycleState?
     private var liveTransactions: [UUID: CollectionTransaction] = [:]
     private var awaitedTransactionIDsByToken: [String: Set<UUID>] = [:]
     private var remainingTokensByTransactionID: [UUID: Set<String>] = [:]
@@ -82,6 +85,7 @@ actor CollectionCoordinator<
         self.configuration = configuration
         self.sourceID = sourceID
         self.adapterRuntime = adapterRuntime
+        self.syncState = adapterRuntime.reportsSyncState ? .idle : nil
         self.modelContainer = modelContainer
         self.rowDecoder = rowDecoder
         self.debugLogger = debugLogger
@@ -206,13 +210,16 @@ actor CollectionCoordinator<
 
     func start() async {
         await bootstrapIfNeeded()
-        await transitionLifecycle(to: .syncing, reason: "collection start requested", errorMessage: nil)
+        if syncState == nil {
+            await transitionLifecycle(to: .syncing, reason: "collection start requested", errorMessage: nil)
+        }
         await adapterRuntime.start()
         await drainDispatchIfNeeded()
     }
 
     func stop() async {
         await adapterRuntime.stop()
+        if syncState != nil { syncState = .idle }
         await transitionLifecycle(to: .idle, reason: "collection stop requested", errorMessage: nil)
     }
 
@@ -231,7 +238,9 @@ actor CollectionCoordinator<
 
     func refresh() async {
         await bootstrapIfNeeded()
-        await transitionLifecycle(to: .syncing, reason: "collection refresh requested", errorMessage: nil)
+        if syncState == nil {
+            await transitionLifecycle(to: .syncing, reason: "collection refresh requested", errorMessage: nil)
+        }
         await adapterRuntime.refresh()
         await drainDispatchIfNeeded()
     }
@@ -392,7 +401,12 @@ actor CollectionCoordinator<
             await transitionLifecycle(to: .offline, reason: "connectivity changed offline", errorMessage: nil)
         case .online:
             makeFailedTransactionsEligibleForReconnectRetry()
-            await transitionLifecycle(to: .syncing, reason: "connectivity changed online", errorMessage: nil)
+            await transitionLifecycle(
+                to: syncState ?? .syncing,
+                reason: "connectivity changed online",
+                errorMessage: syncErrorMessage
+            )
+            await adapterRuntime.retryNow()
             trace(
                 .dispatchResumedOnline,
                 message: "resuming dispatch after connectivity returned",
@@ -400,6 +414,21 @@ actor CollectionCoordinator<
             )
             await drainDispatchIfNeeded()
         }
+    }
+
+    func retryConnection() async {
+        await adapterRuntime.retryNow()
+    }
+
+    func adapterSyncStateChanged(to state: CollectionLifecycleState) async {
+        guard !isClosed, syncState != nil else { return }
+        syncState = state
+        guard connectivityState == .online else { return }
+        await transitionLifecycle(to: state, reason: "adapter connection changed", errorMessage: syncErrorMessage)
+    }
+
+    private var syncErrorMessage: String? {
+        if case .error(let message) = syncState { message } else { nil }
     }
 
     func reportAdapterApplied(
@@ -722,6 +751,7 @@ actor CollectionCoordinator<
         try Task.checkCancellation()
         let completed = try saveAuthoritativeChanges(observation, apply: apply)
         savedObservation = observation
+        if syncState != nil { syncState = .ready }
         await finishConfirmedTransactions(completed)
         await transitionLifecycle(
             to: .ready,
@@ -933,6 +963,7 @@ actor CollectionCoordinator<
     }
 
     func didEncounterAdapterError(_ error: Error) async {
+        if syncState != nil { syncState = .error(String(describing: error)) }
         await transitionLifecycle(
             to: .error(String(describing: error)),
             reason: "adapter error",
@@ -1013,11 +1044,13 @@ actor CollectionCoordinator<
             return .skipped
         }
 
-        await transitionLifecycle(
-            to: .replaying,
-            reason: "transaction scheduled by store dispatch lane",
-            errorMessage: nil
-        )
+        if syncState == nil {
+            await transitionLifecycle(
+                to: .replaying,
+                reason: "transaction scheduled by store dispatch lane",
+                errorMessage: nil
+            )
+        }
 
         let dispatch: PreparedDispatchGroup
         do {
@@ -1172,11 +1205,13 @@ actor CollectionCoordinator<
                 }
             }
 
-            await transitionLifecycle(
-                to: .error(String(describing: error)),
-                reason: "dispatch failed",
-                errorMessage: String(describing: error)
-            )
+            if syncState == nil {
+                await transitionLifecycle(
+                    to: .error(String(describing: error)),
+                    reason: "dispatch failed",
+                    errorMessage: String(describing: error)
+                )
+            }
             trace(
                 .transactionFailed,
                 transactionID: dispatch.id,

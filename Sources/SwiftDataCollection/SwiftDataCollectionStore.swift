@@ -326,9 +326,17 @@ public actor SwiftDataCollectionStore {
         foregroundObserversInstalled = true
         foregroundObserverTokens = foregroundObserverRegistrar {
             Task {
-                await self.flush()
+                await self.enteredForeground()
             }
         }
+    }
+
+    private func enteredForeground() async {
+        guard !isClosed else { return }
+        for coordinator in orderedCoordinators {
+            await coordinator.retryConnection()
+        }
+        await flush()
     }
 
     private var dispatchLane: CollectionDispatchLane {
@@ -381,6 +389,9 @@ public actor SwiftDataCollectionStore {
             },
             reportError: { error in
                 await relay.reportError(error)
+            },
+            reportSyncState: { state in
+                await relay.reportSyncState(state)
             }
         )
 
@@ -446,6 +457,10 @@ package actor CollectionAdapterEventRelay<
 
     func reportError(_ error: Error) async {
         await coordinator?.didEncounterAdapterError(error)
+    }
+
+    func reportSyncState(_ state: CollectionLifecycleState) async {
+        await coordinator?.adapterSyncStateChanged(to: state)
     }
 }
 
