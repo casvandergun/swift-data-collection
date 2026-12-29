@@ -27,8 +27,8 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/casvandergun/electric-swift.git", exact: "0.1.3"),
-        .package(url: "https://github.com/casvandergun/neon-realtime-swift.git", exact: "0.2.1"),
+        .package(url: "https://github.com/casvandergun/electric-swift.git", .upToNextMinor(from: "0.1.3")),
+        .package(url: "https://github.com/casvandergun/neon-realtime-swift.git", .upToNextMinor(from: "0.2.2")),
     ],
     targets: [
         .target(

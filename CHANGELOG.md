@@ -2,6 +2,11 @@
 
 All notable package changes are tracked here by release.
 
+## v0.5.2 - 2026-12-29
+
+- Allow compatible SDK patches starting at ElectricSwift 0.1.3 and NeonRealtimeSwift 0.2.2. SwiftPM excludes ElectricSwift 0.2.0 and NeonRealtimeSwift 0.3.0 and later.
+- [NeonRealtimeSwift 0.2.2](https://github.com/casvandergun/neon-realtime-swift/releases/tag/v0.2.2) recovers from common socket disconnects and guards against late capability renewal. It also accepts HTTPS endpoints and exposes connection failure diagnostics.
+
 ## v0.5.1 - 2026-11-22
 
 - Updated [NeonRealtimeSwift](https://github.com/casvandergun/neon-realtime-swift/releases/tag/v0.2.1) to v0.2.1. The client calls the existing `loadQuery` closure before expiry and renews on the active socket. SwiftData keeps the saved rows and continues confirming writes after save.

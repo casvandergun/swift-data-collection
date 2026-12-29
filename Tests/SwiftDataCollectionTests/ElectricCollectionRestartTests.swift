@@ -246,6 +246,13 @@ struct ElectricCollectionRestartTests {
             TestTodo(id: "todo-1", projectID: "project-a", title: "Inserted")
         }
 
+        // Insert returns once queued. Restart only after the handler's txids are durable.
+        try await waitUntil {
+            let context = ModelContext(container)
+            return try context.fetch(FetchDescriptor<ElectricPendingTransaction>()).first?.status == .awaiting
+        }
+        await database.close()
+
         let counter = CallCounter()
         let reopenedContainer = try storeLocation.makeContainer()
         let reopenedDatabase = ElectricCollectionStore(

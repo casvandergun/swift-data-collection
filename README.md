@@ -38,7 +38,7 @@ See [ROADMAP.md](ROADMAP.md) for planned parity and runtime work.
   - one sealed Neon query backed by `neonCollectionOptions(...)`
   - atomic snapshot and change application with committed transaction confirmation
 
-The Electric adapter uses [`ElectricSwift`](https://github.com/casvandergun/electric-swift) v0.1.3. The Neon adapter uses the standalone [`NeonRealtimeSwift`](https://github.com/casvandergun/neon-realtime-swift) v0.2.1.
+The Electric adapter accepts [ElectricSwift](https://github.com/casvandergun/electric-swift) from `0.1.3` up to but excluding `0.2.0`. The Neon adapter accepts [NeonRealtimeSwift](https://github.com/casvandergun/neon-realtime-swift) from `0.2.2` up to but excluding `0.3.0`. Update your app’s resolved dependencies to pick up compatible patches.
 
 ## Architecture
 
@@ -121,7 +121,7 @@ The fetch adapter treats each successful fetch as the complete authoritative sna
 
 ## Neon Realtime Collection
 
-Add [SwiftDataCollection](https://github.com/casvandergun/swift-data-collection) at version `0.5.1` or later and link its `NeonRealtimeSwiftDataCollection` product. Add the `NeonRealtimeSwift` product from [NeonRealtimeSwift](https://github.com/casvandergun/neon-realtime-swift) at `0.2.1` for targets that import the client directly.
+Add [SwiftDataCollection](https://github.com/casvandergun/swift-data-collection) at version `0.5.2` or later and link its `NeonRealtimeSwiftDataCollection` product. For targets that import [NeonRealtimeSwift](https://github.com/casvandergun/neon-realtime-swift) directly, add its product with the same requirement, `.upToNextMinor(from: "0.2.2")`.
 
 The collection package requires Swift tools 6.3 and supports iOS 17 and macOS 14 or later.
 

@@ -7,15 +7,17 @@ The package provides the collection core and backend adapters:
 1. `SwiftDataCollection`
    The SwiftData-first collection core: optimistic local mutations, transaction-first durable outbox state, replay, retry, lifecycle, and backend-neutral row materialization.
 2. `ElectricSwiftDataCollection`
-   Electric shape subscriptions, row conversion, SwiftData materialization, and txid-backed completion using `ElectricSwift` v0.1.3.
+   Electric shape subscriptions, row conversion, SwiftData materialization, and txid-backed completion using `ElectricSwift` 0.1.x starting at 0.1.3.
 3. `FetchSwiftDataCollection`
    Snapshot materialization and write confirmation through a refresh.
 4. `NeonRealtimeSwiftDataCollection`
-   Sealed-query synchronization and durable write confirmation using `RawLiveQuerySubscription` from the standalone `NeonRealtimeSwift` v0.2.1.
+   Sealed-query synchronization and durable write confirmation using `RawLiveQuerySubscription` from the standalone `NeonRealtimeSwift` 0.2.x starting at 0.2.2.
 
 ## Current Status
 
-Latest released version: `v0.5.1`.
+Latest released version: `v0.5.2`.
+
+Both SDKs can receive compatible patch updates without a collection release. Minor SDK upgrades require an explicit compatibility review.
 
 v0.5.1 adds in-place capability renewal for Neon collections through their existing `loadQuery` closure.
 
