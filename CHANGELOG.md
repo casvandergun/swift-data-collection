@@ -2,6 +2,12 @@
 
 All notable package changes are tracked here by release.
 
+## Unreleased (v0.6.0)
+
+- **Requires a Neon endpoint that serves Realtime protocol v4.** The Neon adapter now uses `NeonRealtimeSwift` 0.3.x, which offers only `neon.realtime.v4`. No source or schema changes.
+- Partial refreshes: when Neon refreshes part of a result, saved rows stay visible until the refresh completes. The refreshed rows and the confirmation of the writes they cover share one save.
+- Fixed a false `duplicateModelKey` error when one change batch moved a model key from one result row to another.
+
 ## v0.5.2 - 2026-12-29
 
 - Allow compatible SDK patches starting at ElectricSwift 0.1.3 and NeonRealtimeSwift 0.2.2. SwiftPM excludes ElectricSwift 0.2.0 and NeonRealtimeSwift 0.3.0 and later.

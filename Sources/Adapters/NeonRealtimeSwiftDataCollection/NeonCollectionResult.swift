@@ -11,18 +11,14 @@ struct NeonCollectionResult {
         self.columns = columns
     }
 
-    mutating func upsert(
+    mutating func insert(
         _ rowID: String,
         key: String,
         row: CollectionRow,
         changes: inout [String: CollectionAuthoritativeEvidence]
     ) throws {
-        if let owner = rowIDsByKey[key], owner != rowID {
+        guard rowIDsByKey[key] == nil else {
             throw NeonCollectionError.duplicateModelKey(key)
-        }
-        if let formerKey = keysByRowID[rowID], formerKey != key {
-            rowIDsByKey.removeValue(forKey: formerKey)
-            changes[formerKey] = .absence
         }
         keysByRowID[rowID] = key
         rowIDsByKey[key] = rowID
@@ -34,28 +30,38 @@ struct NeonCollectionResult {
         changes: inout [String: CollectionAuthoritativeEvidence],
         decode: (NeonRow, [NeonColumn]) throws -> (key: String, row: CollectionRow)
     ) throws {
+        // Reduce the batch to each row's final state. A refresh merges several
+        // commits, so a model key can pass between rows that both remain.
+        var rowOrder: [String] = []
+        var finalRows: [String: NeonRow?] = [:]
+        func contains(_ rowID: String) -> Bool {
+            finalRows[rowID].map { $0 != nil } ?? (keysByRowID[rowID] != nil)
+        }
         for change in batch.changes {
             switch change {
             case .upsert(let raw):
-                let (key, row) = try decode(raw, columns)
-                try upsert(raw.rowID, key: key, row: row, changes: &changes)
+                if finalRows.updateValue(raw, forKey: raw.rowID) == nil { rowOrder.append(raw.rowID) }
             case .remove(let rowID):
-                guard let key = keysByRowID.removeValue(forKey: rowID) else {
-                    throw NeonCollectionError.unknownRowID(rowID)
-                }
-                rowIDsByKey.removeValue(forKey: key)
-                changes[key] = .absence
+                guard contains(rowID) else { throw NeonCollectionError.unknownRowID(rowID) }
+                if finalRows.updateValue(nil, forKey: rowID) == nil { rowOrder.append(rowID) }
             case .move(let rowID, let predecessor):
                 // SwiftData views own ordering. Both IDs still belong to the result.
-                try requireRow(rowID)
-                if let predecessor { try requireRow(predecessor) }
+                for id in [rowID, predecessor].compactMap({ $0 }) where !contains(id) {
+                    throw NeonCollectionError.unknownRowID(id)
+                }
             }
         }
-    }
 
-    private func requireRow(_ rowID: String) throws {
-        guard keysByRowID[rowID] != nil else {
-            throw NeonCollectionError.unknownRowID(rowID)
+        // Release every touched key before assigning the new ones.
+        for rowID in rowOrder {
+            guard let key = keysByRowID.removeValue(forKey: rowID) else { continue }
+            rowIDsByKey.removeValue(forKey: key)
+            changes[key] = .absence
+        }
+        for rowID in rowOrder {
+            guard case .some(.some(let raw)) = finalRows[rowID] else { continue }
+            let (key, row) = try decode(raw, columns)
+            try insert(rowID, key: key, row: row, changes: &changes)
         }
     }
 }

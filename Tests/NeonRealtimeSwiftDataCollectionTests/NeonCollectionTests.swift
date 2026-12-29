@@ -474,7 +474,7 @@ func eventually(
     throw TestFixtureError.waitTimedOut
 }
 
-private struct OnlineNeonTestMonitor: CollectionConnectivityMonitoring {
+struct OnlineNeonTestMonitor: CollectionConnectivityMonitoring {
     func start() {}
     func stop() {}
     func currentState() -> CollectionConnectivityState { .online }

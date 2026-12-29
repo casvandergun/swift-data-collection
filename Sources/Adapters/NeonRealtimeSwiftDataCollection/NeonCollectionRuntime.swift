@@ -92,7 +92,7 @@ actor NeonCollectionRuntime<Model: SwiftDataCollectionModel, ID: Hashable & Send
             var result = NeonCollectionResult(columns: snapshot.columns)
             for raw in snapshot.rows {
                 let (key, row) = try decode(raw, snapshot.columns)
-                try result.upsert(raw.rowID, key: key, row: row, changes: &changes)
+                try result.insert(raw.rowID, key: key, row: row, changes: &changes)
             }
             candidate.include(snapshot.visibility)
             for batch in snapshot.bufferedBatches {
