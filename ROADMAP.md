@@ -15,9 +15,9 @@ The package provides the collection core and backend adapters:
 
 ## Current Status
 
-Latest released version: `v0.5.2`.
+Latest released version: `v0.6.0`.
 
-v0.6.0, in progress, moves the Neon adapter to protocol v4 and saves partial refreshes atomically.
+v0.6.0 moves the Neon adapter to protocol v4, saves partial refreshes atomically, and continues syncing after a failed save.
 
 Both SDKs can receive compatible patch updates without a collection release. Minor SDK upgrades require an explicit compatibility review.
 
