@@ -375,6 +375,85 @@ struct CollectionMaterializerTests {
         #expect(row.title == "Base")
     }
 
+    @Test("a batch changes only rows that differ and keeps local intent visible")
+    func batchReconcilesOnlyDifferences() throws {
+        let container = try makeTestContainer()
+        let seed = ModelContext(container)
+        for id in ["1", "2", "3", "4"] {
+            seed.insert(TestTodo(id: id, projectID: "p", title: "Saved"))
+        }
+        try makeMaterializer(seed).captureBaselineIfNeeded(for: "1", operation: .update)
+        try insertOverlay(
+            context: seed,
+            sequence: 1,
+            operation: .update,
+            payload: testTodoCollectionRow(id: "1", projectID: "p", title: "Local"),
+            changedFields: ["title"]
+        )
+        // Resolved history for the same key contributes nothing.
+        try insertOverlay(
+            context: seed,
+            sequence: 2,
+            operation: .update,
+            payload: testTodoCollectionRow(id: "1", projectID: "p", title: "Old"),
+            changedFields: ["title"],
+            status: .resolved
+        )
+        try seed.save()
+
+        let context = ModelContext(container)
+        let saved = try context.fetch(FetchDescriptor<TestTodo>())
+        let materializer = try makeMaterializer(context).batched(models: saved)
+        for (id, title) in [("1", "Server"), ("2", "Saved"), ("3", "Changed"), ("5", "New")] {
+            try materializer.reconcile(
+                .replacement(testTodoCollectionRow(id: id, projectID: "p", title: title)),
+                for: id
+            )
+        }
+        try materializer.reconcile(.absence, for: "4")
+
+        let changed = context.changedModelsArray.compactMap { ($0 as? TestTodo)?.id }
+        #expect(Set(changed) == ["1", "3"])
+        try context.save()
+
+        let rows = try ModelContext(container).fetch(FetchDescriptor<TestTodo>())
+        #expect(Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.title) }) == [
+            "1": "Local", "2": "Saved", "3": "Changed", "5": "New",
+        ])
+        #expect(
+            try makeMaterializer(ModelContext(container)).baselineEvidence(for: "1") ==
+            .observedRow(testTodoCollectionRow(id: "1", projectID: "p", title: "Server"))
+        )
+        #expect(try makeMaterializer(ModelContext(container)).baselineKeys() == ["1"])
+    }
+
+    @Test("a batch resolves a staged draft and preserves an absent one")
+    func batchReconcilesStagedDrafts() throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        for id in ["1", "2"] {
+            let draft = TestTodo(id: id, projectID: "p", title: "Draft")
+            draft.collectionSyncState = .stagedCreate
+            context.insert(draft)
+        }
+        try context.save()
+
+        let materializer = try makeMaterializer(context).batched()
+        try materializer.reconcile(
+            .replacement(testTodoCollectionRow(id: "1", projectID: "p", title: "Server")),
+            for: "1"
+        )
+        try materializer.reconcile(.absence, for: "2")
+        try context.save()
+
+        let first = try #require(try context.fetch(testTodoIdentifier.fetchDescriptor(for: "1")).first)
+        let second = try #require(try context.fetch(testTodoIdentifier.fetchDescriptor(for: "2")).first)
+        #expect(first.title == "Server")
+        #expect(first.collectionSyncState == .synced)
+        #expect(second.title == "Draft")
+        #expect(second.collectionSyncState == .stagedCreate)
+    }
+
     private func makeMaterializer(_ context: ModelContext) -> CollectionMaterializer<TestTodo, String> {
         CollectionMaterializer(
             context: context,

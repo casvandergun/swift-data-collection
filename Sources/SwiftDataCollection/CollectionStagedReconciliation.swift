@@ -23,10 +23,21 @@ package enum CollectionStagedReconciler {
         rowDecoder: CollectionRowDecoder,
         in context: ModelContext
     ) throws -> CollectionStagedReconciliationOutcome {
-        guard let existing = try context.fetch(
-            identifier.fetchDescriptor(forSerializedKey: key)
-        ).first,
-        existing.collectionSyncState == .stagedCreate else {
+        try applyUpsert(
+            row: row,
+            mode: mode,
+            rowDecoder: rowDecoder,
+            to: context.fetch(identifier.fetchDescriptor(forSerializedKey: key)).first
+        )
+    }
+
+    package static func applyUpsert<Model: SwiftDataCollectionModel>(
+        row: CollectionRow,
+        mode: CollectionStagedUpsertMode,
+        rowDecoder: CollectionRowDecoder,
+        to existing: Model?
+    ) throws -> CollectionStagedReconciliationOutcome {
+        guard let existing, existing.collectionSyncState == .stagedCreate else {
             return .notStaged
         }
 
