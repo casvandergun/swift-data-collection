@@ -1,5 +1,5 @@
 {
-  "originHash" : "82b6290e6382b0ede3419cfbacd4d2e78ebb9629da451a181c38ea2bab24c5ac",
+  "originHash" : "104dc59e0770e6d38572c0807c22d8b380ea80265cb170d5d1e91da3a3382990",
   "pins" : [
     {
       "identity" : "electric-swift",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/casvandergun/neon-realtime-swift.git",
       "state" : {
-        "revision" : "9c5e1d0cce800a144ae440d71c7bd8853048d12a",
-        "version" : "0.2.2"
+        "revision" : "66af76e144e7f289d280b549549bf995e574dee8",
+        "version" : "0.3.0"
       }
     }
   ],
