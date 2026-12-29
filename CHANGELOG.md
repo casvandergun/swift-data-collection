@@ -2,7 +2,7 @@
 
 All notable package changes are tracked here by release.
 
-## Unreleased (v0.6.0)
+## v0.6.0 - 2026-12-29
 
 - **Requires a Neon endpoint that serves Realtime protocol v4.** The Neon adapter now uses `NeonRealtimeSwift` 0.3.x, which offers only `neon.realtime.v4`. No source or schema changes.
 - Partial refreshes: when Neon refreshes part of a result, saved rows stay visible until the refresh completes. The refreshed rows and the confirmation of the writes they cover share one save.
@@ -11,6 +11,7 @@ All notable package changes are tracked here by release.
 - A failed SwiftData save no longer ends Neon sync. The collection reports the error, waits, and continues from a fresh snapshot. Writes are still confirmed only after a successful save.
 - A Neon collection's `status` now follows its connection: `.syncing` while connecting or reconnecting, `.ready` once a snapshot is saved. Outbound writes no longer change it to `.replaying` or `.error`; use `CollectionTransaction.status` and `conflictUpdates` for those.
 - Neon collections reconnect at once when the network returns or the app enters the foreground, unless Neon set a retry time.
+- After the first successful load, Neon collections keep retrying failed `loadQuery` calls, including after a user signs out. Call `stop()` at sign-out.
 - Added a macOS build and test workflow.
 
 ## v0.5.2 - 2026-12-29
